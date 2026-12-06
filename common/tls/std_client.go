@@ -231,6 +231,11 @@ func newSTDClient(ctx context.Context, logger logger.ContextLogger, serverAddres
 	if err != nil {
 		return nil, err
 	}
+	if _, _, onering, err := ParseOneRing(serverName); err != nil {
+		return nil, err
+	} else if onering {
+		return nil, E.New("OneRing requires uTLS; enable utls and rebuild with -tags with_utls")
+	}
 	var config Config = &STDClientConfig{
 		ctx:                   ctx,
 		config:                &tlsConfig,

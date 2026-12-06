@@ -41,6 +41,7 @@ type UTLSClientConfig struct {
 	recordFragment        bool
 	spoof                 string
 	spoofMethod           tlsspoof.Method
+	oneringCover          string
 }
 
 func (c *UTLSClientConfig) ServerName() string {
@@ -49,6 +50,11 @@ func (c *UTLSClientConfig) ServerName() string {
 
 func (c *UTLSClientConfig) SetServerName(serverName string) {
 	c.serverName = serverName
+	c.oneringCover = ""
+	if origin, cover, enabled, err := ParseOneRing(serverName); enabled && err == nil {
+		serverName = origin
+		c.oneringCover = cover
+	}
 	if c.disableSNI {
 		c.config.ServerName = ""
 		if c.verifyServerName {
@@ -92,6 +98,13 @@ func (c *UTLSClientConfig) Client(conn net.Conn) (Conn, error) {
 	if err != nil {
 		return nil, err
 	}
+	if c.oneringCover != "" {
+		utlsConn, err := oneRingUConn(conn, c.config.Clone(), c.oneringCover)
+		if err != nil {
+			return nil, err
+		}
+		return &utlsConnWrapper{utlsConn}, nil
+	}
 	return &utlsALPNWrapper{utlsConnWrapper{utls.UClient(conn, c.config.Clone(), c.id)}, c.config.NextProtos}, nil
 }
 
@@ -113,6 +126,7 @@ func (c *UTLSClientConfig) Clone() Config {
 		recordFragment:        c.recordFragment,
 		spoof:                 c.spoof,
 		spoofMethod:           c.spoofMethod,
+		oneringCover:          c.oneringCover,
 	}
 	cloned.SetServerName(cloned.serverName)
 	return cloned
@@ -324,6 +338,26 @@ func newUTLSClient(ctx context.Context, logger logger.ContextLogger, serverAddre
 	spoof, spoofMethod, err := parseTLSSpoofOptions(serverName, options)
 	if err != nil {
 		return nil, err
+	}
+	if _, _, onering, err := ParseOneRing(serverName); err != nil {
+		return nil, err
+	} else if onering {
+		if options.DisableSNI {
+			return nil, E.New("OneRing requires SNI; remove disable_sni")
+		}
+		if options.Reality != nil && options.Reality.Enabled {
+			return nil, E.New("OneRing cannot be combined with Reality")
+		}
+		if options.ECH != nil && options.ECH.Enabled {
+			return nil, E.New("OneRing cannot be combined with ECH")
+		}
+		if len(options.CurvePreferences) != 0 {
+			return nil, E.New("OneRing uses a fixed curve profile; remove curve_preferences")
+		}
+		if err := validateOneRingTLS(&tlsConfig); err != nil {
+			return nil, err
+		}
+		tlsConfig.NextProtos = []string{"http/1.1"}
 	}
 	id, err := uTLSClientHelloID(options.UTLS.Fingerprint)
 	if err != nil {

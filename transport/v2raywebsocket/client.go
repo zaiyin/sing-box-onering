@@ -32,9 +32,15 @@ type Client struct {
 }
 
 func NewClient(ctx context.Context, dialer N.Dialer, serverAddr M.Socksaddr, options option.V2RayWebsocketOptions, tlsConfig tls.Config) (adapter.V2RayClientTransport, error) {
+	var oneRingOrigin string
 	if tlsConfig != nil {
 		if len(tlsConfig.NextProtos()) == 0 {
 			tlsConfig.SetNextProtos([]string{"http/1.1"})
+		}
+		if origin, _, onering, err := tls.ParseOneRing(tlsConfig.ServerName()); err != nil {
+			return nil, err
+		} else if onering {
+			oneRingOrigin = origin
 		}
 		dialer = tls.NewDialer(dialer, tlsConfig)
 	}
@@ -57,6 +63,9 @@ func NewClient(ctx context.Context, dialer N.Dialer, serverAddr M.Socksaddr, opt
 	if host := headers.Get("Host"); host != "" {
 		headers.Del("Host")
 		requestURL.Host = host
+	} else if oneRingOrigin != "" {
+		// Only the HTTP authority changes; the dial address stays untouched.
+		requestURL.Host = oneRingOrigin
 	}
 	if headers.Get("User-Agent") == "" {
 		headers.Set("User-Agent", "Go-http-client/1.1")
